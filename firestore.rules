@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function cfg()      { return /databases/$(database)/documents/config/main; }
+    function correo()   { return request.auth.token.email.lower(); }
+    function miembro()  { return request.auth != null && exists(cfg()) && correo() in get(cfg()).data.emails; }
+    function miembroW() { return request.auth != null && existsAfter(cfg()) && correo() in getAfter(cfg()).data.emails; }
+    function admin()    { return request.auth != null && correo() in get(cfg()).data.admins; }
+
+    // Configuración general: empresa, horarios, feriados, usuarios
+    match /config/main {
+      allow read:   if request.auth != null;
+      allow create: if request.auth != null && !exists(cfg())
+                    && correo() in request.resource.data.admins;
+      allow update: if admin() && correo() in request.resource.data.admins;
+      allow delete: if false;
+    }
+
+    match /empleados/{id} { allow read: if miembro(); allow write: if miembroW(); }
+    match /eventos/{id}   { allow read: if miembro(); allow write: if miembroW(); }
+    match /permisos/{id}  { allow read: if miembro(); allow write: if miembroW(); }
+    match /mensajes/{id}  { allow read: if miembro(); allow write: if miembroW(); }
+  }
+}
