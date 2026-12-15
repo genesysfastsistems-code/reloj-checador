@@ -11,6 +11,9 @@ service cloud.firestore {
     function vigente(d) { return d.estado in ['activa', 'prueba'] && d.venceMs > request.time.toMillis(); }
     function miembro(e) { return signed() && correo() in E(e).emails; }
     function adminDe(e) { return signed() && exists(emp(e)) && correo() in E(e).admins; }
+    function uref()     { return /databases/$(database)/documents/usuarios/$(correo()); }
+    // Con contraseña temporal no puede usar los datos hasta cambiarla
+    function claveOk()  { return !exists(uref()) || get(uref()).data.get('cambiarClave', false) != true; }
 
     // Ajustes del desarrollador y planes (los clientes solo leen el WhatsApp de contacto)
     match /dev/{doc} {
@@ -27,7 +30,12 @@ service cloud.firestore {
     match /usuarios/{email} {
       allow read:   if signed() && (email == correo() || dev() || adminDe(resource.data.eid));
       allow create: if dev() || adminDe(request.resource.data.eid);
-      allow update: if dev() || (adminDe(resource.data.eid) && adminDe(request.resource.data.eid));
+      allow update: if dev() || (adminDe(resource.data.eid) && adminDe(request.resource.data.eid))
+        // el propio usuario solo puede marcar que ya cambió su contraseña temporal
+        || (signed() && email == correo()
+            && request.resource.data.eid == resource.data.eid
+            && request.resource.data.cambiarClave == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cambiarClave']));
       allow delete: if dev() || adminDe(resource.data.eid);
     }
 
@@ -42,7 +50,7 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/usuarios/$(correo())));
 
       // El cliente edita su configuración, nunca su membresía
-      allow update: if dev() || (adminDe(e) && vigente(resource.data)
+      allow update: if dev() || (adminDe(e) && vigente(resource.data) && claveOk()
         && correo() in request.resource.data.admins
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['plan', 'planNombre', 'estado', 'venceMs', 'precio', 'maxEmp', 'contacto', 'tel', 'creadaMs', 'notasDev']));
@@ -51,7 +59,7 @@ service cloud.firestore {
 
       // Empleados, eventos, permisos y mensajes: solo con membresía vigente
       match /{col}/{id} {
-        allow read, write: if dev() || (miembro(e) && vigente(E(e)));
+        allow read, write: if dev() || (miembro(e) && vigente(E(e)) && claveOk());
       }
     }
   }
