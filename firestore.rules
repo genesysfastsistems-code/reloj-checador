@@ -15,6 +15,14 @@ service cloud.firestore {
     // Con contraseña temporal no puede usar los datos hasta cambiarla
     function claveOk()  { return !exists(uref()) || get(uref()).data.get('cambiarClave', false) != true; }
 
+    // Nombre de usuario -> acceso interno actual (se lee antes de iniciar sesión)
+    match /alias/{u} {
+      allow read: if true;
+      allow create: if dev() || adminDe(request.resource.data.eid)
+        || (signed() && request.resource.data.email == correo() && correo() == u + '@reloj.kevanix');
+      allow update, delete: if dev() || adminDe(resource.data.eid);
+    }
+
     // Ajustes del desarrollador y planes (los clientes solo leen el WhatsApp de contacto)
     match /dev/{doc} {
       allow read: if signed();
