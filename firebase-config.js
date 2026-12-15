@@ -1,10 +1,9 @@
-// Pega aquí la configuración de tu app web de Firebase
-// (Consola de Firebase > Configuración del proyecto > Tus apps > App web > firebaseConfig)
+// Configuración de la app web de Firebase (proyecto kevanix-reloj)
 window.FB_CONFIG = {
-  apiKey: "TU_API_KEY",
-  authDomain: "TU_PROYECTO.firebaseapp.com",
-  projectId: "TU_PROYECTO",
-  storageBucket: "TU_PROYECTO.appspot.com",
-  messagingSenderId: "TU_SENDER_ID",
-  appId: "TU_APP_ID"
+  apiKey: "AIzaSyB_cNCCSXMINF4yvn3iYCZfF_0HWjx4UeY",
+  authDomain: "kevanix-reloj.firebaseapp.com",
+  projectId: "kevanix-reloj",
+  storageBucket: "kevanix-reloj.firebasestorage.app",
+  messagingSenderId: "70587967394",
+  appId: "1:70587967394:web:f47b827f735c54ddf874fb"
 };
