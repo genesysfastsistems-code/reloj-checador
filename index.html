@@ -37,7 +37,7 @@ header{background:var(--g);color:#fff;display:flex;flex-wrap:wrap;gap:10px;align
 header b{font-family:"Inter Tight";font-size:20px}header nav{display:flex;gap:6px}
 header nav a{color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:600}header nav a.on{background:var(--lime);color:var(--g)}
 </style>
-<header><b id="brand">Reloj checador</b><span id="net" style="font-size:13px;color:var(--lime)"></span><nav><a href="#checador" id="nk">Checador</a><a href="#admin" id="na">Administración</a></nav></header>
+<header><b id="brand">Reloj checador</b><span id="net" style="font-size:13px;color:var(--lime)"></span><nav><a href="#checador" id="nk">Checador</a><a href="#admin" id="na">Administración</a><a href="#dev" id="nd" hidden>Desarrollador</a></nav></header>
 
 <style>
 #vk{background:var(--g);color:#fff;min-height:calc(100vh - 68px)}
@@ -89,6 +89,8 @@ header nav a{color:#fff;text-decoration:none;padding:10px 14px;border-radius:10p
 .note{font-size:13px;color:var(--mut)}
 </style>
 <section id="va" hidden></section>
+<section id="vd" hidden style="max-width:1240px;margin:auto;padding:20px 16px"></section>
+<style>.memb{background:var(--card);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}.memb.w{background:var(--lime);color:#00463c}.memb.sp{background:var(--g);color:#fff}.memb.sp button{background:var(--lime);color:var(--g)}</style>
 
 <style>
 #dlg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;padding:16px;z-index:9}
@@ -154,54 +156,88 @@ function seed(){
  S.msg.push({id:uid(),emp:'',asunto:'Reunión general',texto:'El viernes a las 16:30 hay reunión en el salón.',fecha:Date.now(),leidos:[]});
  return S}
 
-/* ---------- FIREBASE ---------- */
+/* ---------- FIREBASE (multiempresa) ---------- */
 const CFG=window.FB_CONFIG||{};
 const HAS_CFG=!!(CFG.apiKey&&!/TU_/.test(CFG.apiKey));
-let db=null,fa=null,fbUser=null,user=null,ready=false,authMsg='';
+const DEVS=(window.DEV_EMAILS||[]).map(x=>x.toLowerCase());
+const DIA=86400000;
+let db=null,fa=null,fbUser=null,user=null,ready=false,authMsg='',EID=null,EMP={},isDev=false,asDev=false,trial=null;
+let DEV={cfg:{nombre:'KEVANIX',whats:'',trialDias:7,planes:[]},emps:[],pagos:[]},unsubDev=[];
 let S={empresa:{nombre:'Mi empresa',ruc:'',dir:'',tel:''},cfg:{pin:true,min:1,dias:180},aviso:'',horarios:[],params:{Departamento:[],Puesto:[]},inh:[],users:[],emps:[],ev:[],perm:[],msg:[]};
 const COLS={emps:'empleados',ev:'eventos',perm:'permisos',msg:'mensajes'};
 const CK=['empresa','cfg','aviso','horarios','params','inh','users'];
+const MEMB=['planNombre','plan','estado','venceMs','precio','maxEmp','contacto','tel','creadaMs','notasDev'];
 let last={emps:{},ev:{},perm:{},msg:{}},lastCfg='',loaded=new Set(),unsub=[];
 const clean=o=>JSON.parse(JSON.stringify(o));
+const base=()=>db.collection('empresas').doc(EID);
 const cfgObj=()=>{const o={};CK.forEach(k=>o[k]=S[k]);o.emails=S.users.map(u=>(u.email||'').toLowerCase());o.admins=S.users.filter(u=>u.mods.some(m=>['usuarios','empresa','horarios','inhabiles'].includes(m))).map(u=>(u.email||'').toLowerCase());return clean(o)};
-function save(){if(!db)return;const ops=[];
- const c=cfgObj(),cj=JSON.stringify(c);if(cj!==lastCfg){lastCfg=cj;ops.push(b=>b.set(db.doc('config/main'),c))}
+const vig=E=>['activa','prueba'].includes(E.estado)&&E.venceMs>Date.now();
+const dias=E=>Math.ceil((E.venceMs-Date.now())/DIA);
+const fMs=ms=>ms?new Date(ms).toLocaleDateString('es'):'—';
+const gs=n=>'Gs. '+Number(n||0).toLocaleString('es-PY');
+function save(){if(!db||!EID)return;const ops=[];
+ const c=cfgObj(),cj=JSON.stringify(c);if(cj!==lastCfg){lastCfg=cj;ops.push(b=>b.set(base(),c,{merge:true}))}
  for(const k in COLS){const seen=new Set();
-  for(const o of S[k]){seen.add(o.id);const j=JSON.stringify(o);if(last[k][o.id]!==j){last[k][o.id]=j;const d=JSON.parse(j);ops.push(b=>b.set(db.collection(COLS[k]).doc(o.id),d))}}
-  for(const id of Object.keys(last[k]))if(!seen.has(id)){delete last[k][id];ops.push(b=>b.delete(db.collection(COLS[k]).doc(id)))}}
- for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(f=>f(b));b.commit().catch(e=>toast('Error al guardar: '+(e.code||e.message)))}}
+  for(const o of S[k]){seen.add(o.id);const j=JSON.stringify(o);if(last[k][o.id]!==j){last[k][o.id]=j;const d=JSON.parse(j);ops.push(b=>b.set(base().collection(COLS[k]).doc(o.id),d))}}
+  for(const id of Object.keys(last[k]))if(!seen.has(id)){delete last[k][id];ops.push(b=>b.delete(base().collection(COLS[k]).doc(id)))}}
+ for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(f=>f(b));b.commit().catch(e=>toast(e.code=='permission-denied'?'No se pudo guardar: membresía vencida o sin permiso':'Error al guardar: '+(e.code||e.message)))}}
 
 function gate(html){const a=$('auth');if(!html){a.hidden=true;return}a.hidden=false;a.innerHTML=html}
-function loginForm(msg){gate(`<form class="login" id="lg"><h2>${esc(S.empresa.nombre!='Mi empresa'?S.empresa.nombre:'Reloj checador')}</h2>${msg?`<p class="tag bad">${esc(msg)}</p>`:''}<div><label for="lu">Correo</label><input id="lu" type="email" autocomplete="username"></div><div><label for="lc">Contraseña</label><input id="lc" type="password" autocomplete="current-password"></div><button>Ingresar</button><button type="button" class="sec" id="lr">Olvidé mi contraseña</button><button type="button" class="sec" id="ln">Crear cuenta del primer administrador</button><p class="note">En la PC o tablet del checador ingresa con un usuario que tenga permiso «Usar el checador». La sesión queda guardada.</p></form>`);
+function loginForm(msg){gate(`<form class="login" id="lg"><h2>Reloj checador</h2>${msg?`<p class="tag bad">${esc(msg)}</p>`:''}<div><label for="lu">Correo</label><input id="lu" type="email" autocomplete="username" placeholder="tucorreo@ejemplo.com"></div><div><label for="lc">Contraseña</label><input id="lc" type="password" autocomplete="current-password"></div><button>Ingresar</button><button type="button" class="sec" id="lr">Olvidé mi contraseña</button><button type="button" class="sec" id="lt">Probar gratis</button><button type="button" class="sec" id="ld" style="font-size:13px;min-height:36px">Soy el desarrollador: crear mi acceso</button><p class="note">En la PC o tablet del checador ingresa con un usuario que tenga permiso «Usar el checador». La sesión queda guardada.</p></form>`);
  const em=()=>$('lu').value.trim(),pw=()=>$('lc').value;
- $('lg').onsubmit=e=>{e.preventDefault();fa.signInWithEmailAndPassword(em(),pw()).catch(er=>loginForm(errTxt(er)))};
- $('lr').onclick=()=>{if(!em())return toast('Escribe tu correo');fa.sendPasswordResetEmail(em()).then(()=>toast('Te enviamos un correo para cambiar la contraseña'),er=>toast(errTxt(er)))};
- $('ln').onclick=()=>{if(!em()||pw().length<6)return toast('Correo y contraseña de 6 o más caracteres');fa.createUserWithEmailAndPassword(em(),pw()).catch(er=>loginForm(errTxt(er)))}}
-const errTxt=e=>({'auth/invalid-credential':'Correo o contraseña incorrectos','auth/wrong-password':'Contraseña incorrecta','auth/user-not-found':'Ese correo no está registrado','auth/email-already-in-use':'Ese correo ya tiene cuenta: usa Ingresar','auth/weak-password':'La contraseña debe tener 6 o más caracteres','auth/too-many-requests':'Demasiados intentos, espera unos minutos','auth/network-request-failed':'Sin conexión a internet'}[e.code]||e.message);
+ $('lg').onsubmit=e=>{e.preventDefault();if(!em().includes('@'))return toast('Escribe un correo completo, por ejemplo nombre@gmail.com');fa.signInWithEmailAndPassword(em(),pw()).catch(er=>loginForm(errTxt(er)))};
+ $('lr').onclick=()=>{if(!em().includes('@'))return toast('Escribe tu correo');fa.sendPasswordResetEmail(em()).then(()=>toast('Te enviamos un correo para cambiar la contraseña'),er=>toast(errTxt(er)))};
+ $('lt').onclick=trialForm;
+ $('ld').onclick=()=>{if(!DEVS.includes(em().toLowerCase()))return toast('Ese correo no está registrado como desarrollador');if(pw().length<6)return toast('Contraseña de 6 o más caracteres');fa.createUserWithEmailAndPassword(em(),pw()).catch(er=>loginForm(errTxt(er)))}}
+function trialForm(){gate(`<form class="login" id="tf"><h2>Prueba gratis</h2><p class="note">Crea tu empresa y usa el sistema completo durante el período de prueba. Incluye datos de ejemplo.</p><div><label for="tn">Nombre de la empresa</label><input id="tn" required></div><div><label for="tp">Tu nombre</label><input id="tp" required></div><div><label for="tw">WhatsApp</label><input id="tw" inputmode="tel"></div><div><label for="te">Correo</label><input id="te" type="email" required></div><div><label for="tc">Contraseña (6+ caracteres)</label><input id="tc" type="password" required minlength="6"></div><button>Crear mi empresa</button><button type="button" class="sec" id="tb">Volver</button></form>`);
+ $('tb').onclick=()=>loginForm();
+ $('tf').onsubmit=e=>{e.preventDefault();trial={nombre:$('tn').value.trim(),contacto:$('tp').value.trim(),tel:$('tw').value.trim()};
+  fa.createUserWithEmailAndPassword($('te').value.trim(),$('tc').value).catch(er=>{trial=null;toast(errTxt(er))})}}
+const errTxt=e=>({'auth/invalid-credential':'Correo o contraseña incorrectos','auth/wrong-password':'Contraseña incorrecta','auth/user-not-found':'Ese correo no está registrado','auth/invalid-email':'El correo no es válido','auth/email-already-in-use':'Ese correo ya tiene cuenta: usa Ingresar','auth/weak-password':'La contraseña debe tener 6 o más caracteres','auth/too-many-requests':'Demasiados intentos, espera unos minutos','auth/network-request-failed':'Sin conexión a internet'}[e.code]||e.message);
 
-function stopAll(){unsub.forEach(f=>f());unsub=[];loaded=new Set();ready=false;last={emps:{},ev:{},perm:{},msg:{}};lastCfg='';S.emps=[];S.ev=[];S.perm=[];S.msg=[]}
+function stopAll(){unsub.forEach(f=>f());unsub=[];loaded=new Set();ready=false;last={emps:{},ev:{},perm:{},msg:{}};lastCfg='';S.emps=[];S.ev=[];S.perm=[];S.msg=[];EID=null;EMP={}}
 function start(){
- if(!HAS_CFG)return gate('<div class="login"><h2>Falta configurar Firebase</h2><p>Completa el archivo <b>firebase-config.js</b> con los datos de tu app web de Firebase.</p></div>');
+ if(!HAS_CFG)return gate('<div class="login"><h2>Falta configurar Firebase</h2><p>Completa el archivo <b>firebase-config.js</b>.</p></div>');
  firebase.initializeApp(CFG);fa=firebase.auth();db=firebase.firestore();
  db.enablePersistence({synchronizeTabs:true}).catch(()=>{});
- fa.onAuthStateChanged(async u=>{stopAll();fbUser=u;user=null;if(!u){const m=authMsg;authMsg='';return loginForm(m)}
+ fa.onAuthStateChanged(async u=>{stopAll();unsubDev.forEach(f=>f());unsubDev=[];fbUser=u;user=null;isDev=false;asDev=false;
+  if(!u){const m=authMsg;authMsg='';return loginForm(m)}
   gate('<div class="login"><h2>Conectando…</h2></div>');
-  try{const ref=db.doc('config/main'),snap=await ref.get();
-   if(!snap.exists){S=Object.assign(seed(),{users:[{id:uid(),email:u.email.toLowerCase(),nombre:'Administrador',mods:Object.keys(MODS)}]});const c=cfgObj();await ref.set(c);lastCfg=JSON.stringify(c);save();toast('Sistema creado con datos de muestra')}
-   unsub.push(ref.onSnapshot(s=>{if(!s.exists)return;const d=s.data();CK.forEach(k=>{if(d[k]!==undefined)S[k]=d[k]});lastCfg=JSON.stringify(cfgObj());
-    user=S.users.find(x=>(x.email||'').toLowerCase()==u.email.toLowerCase());
-    if(!user)return deny()
-    if(!loaded.has('cfg')){loaded.add('cfg');listen()}refresh()},err=>deny(err)))}
+  const em=u.email.toLowerCase();
+  try{
+   if(DEVS.includes(em)){isDev=true;devListen();gate('');if(location.hash!='#dev')location.hash='#dev';else route();return}
+   let m=await db.doc('usuarios/'+em).get();
+   if(!m.exists&&trial){await crearPrueba(em);m=await db.doc('usuarios/'+em).get()}
+   trial=null;
+   if(!m.exists)return deny();
+   openEmpresa(m.data().eid)}
   catch(err){deny(err)}})}
-function deny(err){authMsg='El usuario '+(fbUser?.email||'')+' no tiene acceso a este sistema'+(err&&err.code?' ('+err.code+')':'');stopAll();fa.signOut()}
+async function crearPrueba(em){const d=(await db.doc('dev/main').get()).data()||{};const nd=d.trialDias||7;
+ const eid=uid(),s=seed(),now=Date.now();EID=eid;
+ Object.assign(S,s,{users:[{id:uid(),email:em,nombre:trial.contacto||'Administrador',mods:Object.keys(MODS)}]});S.empresa.nombre=trial.nombre||'Mi empresa';
+ const doc=Object.assign(cfgObj(),{planNombre:'Prueba gratis',plan:'Prueba',estado:'prueba',venceMs:now+nd*DIA,precio:0,maxEmp:15,contacto:trial.contacto||'',tel:trial.tel||'',creadaMs:now,notasDev:''});
+ await base().set(doc);lastCfg=JSON.stringify(cfgObj());
+ await db.doc('usuarios/'+em).set({eid});
+ save();toast('¡Listo! Tu prueba gratis vence el '+fMs(doc.venceMs))}
+function openEmpresa(eid,dev){stopAll();EID=eid;asDev=!!dev;gate('<div class="login"><h2>Cargando empresa…</h2></div>');
+ unsub.push(base().onSnapshot(s=>{if(!s.exists)return deny();const d=s.data();CK.forEach(k=>{if(d[k]!==undefined)S[k]=d[k]});MEMB.forEach(k=>EMP[k]=d[k]);lastCfg=JSON.stringify(cfgObj());
+  user=asDev?{id:'dev',email:fbUser.email,nombre:'Desarrollador',mods:Object.keys(MODS)}:S.users.find(x=>(x.email||'').toLowerCase()==fbUser.email.toLowerCase());
+  if(!user)return deny();
+  if(!asDev&&!vig(EMP))return bloqueo();
+  if(!loaded.has('cfg')){loaded.add('cfg');listen()}refresh()},err=>deny(err)))}
+async function bloqueo(){unsub.slice(1).forEach(f=>f());unsub=unsub.slice(0,1);loaded=new Set(['x']);ready=false;
+ let d={};try{d=(await db.doc('dev/main').get()).data()||{}}catch(e){}
+ const w=(d.whats||'').replace(/\D/g,''),txt=encodeURIComponent('Hola, quiero renovar la membresía del reloj checador de '+S.empresa.nombre);
+ gate(`<div class="login"><h2>${EMP.estado=='suspendida'?'Cuenta suspendida':EMP.estado=='prueba'?'Terminó tu prueba gratis':'Membresía vencida'}</h2><p>${esc(S.empresa.nombre)} · ${esc(EMP.planNombre||EMP.plan||'')} · venció el ${fMs(EMP.venceMs)}</p><p>Tus datos están guardados. Renueva para seguir usando el sistema.</p>${w?`<a href="https://wa.me/${w}?text=${txt}" target="_blank" rel="noopener"><button type="button" style="width:100%">Renovar por WhatsApp</button></a><p class="note">WhatsApp: ${esc(d.whats)}</p>`:''}<p class="note">${esc(d.nombre||'')}</p><button class="sec" id="bo">Cerrar sesión</button></div>`);$('bo').onclick=()=>fa.signOut()}
+function deny(err){authMsg='El usuario '+(fbUser?.email||'')+' no tiene acceso a ninguna empresa'+(err&&err.code?' ('+err.code+')':'');stopAll();fa.signOut()}
 function listen(){
- for(const k in COLS){let q=db.collection(COLS[k]);if(k=='ev')q=q.where('j','>=',ymd(addD(new Date(),-(S.cfg.dias||180))));
+ for(const k in COLS){let q=base().collection(COLS[k]);if(k=='ev')q=q.where('j','>=',ymd(addD(new Date(),-(S.cfg.dias||180))));
   unsub.push(q.onSnapshot(s=>{s.docChanges().forEach(ch=>{const id=ch.doc.id,arr=S[k],i=arr.findIndex(x=>x.id==id);
    if(ch.type=='removed'){if(i>=0)arr.splice(i,1);delete last[k][id]}else{const o=ch.doc.data();o.id=id;if(i>=0)arr[i]=o;else arr.push(o);last[k][id]=JSON.stringify(o)}});
    loaded.add(k);refresh()},err=>toast('Sin acceso a '+COLS[k]+': '+err.code)))}}
 let rt;
-function refresh(){if(!ready&&loaded.size==5){ready=true;gate('');route();return}clearTimeout(rt);rt=setTimeout(()=>{if(!ready)return;
- if(location.hash=='#admin'){const a=document.activeElement;if($('dlg').hidden&&!($('main')&&$('main').contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))admin()}else kiosk()},300)}
+function refresh(){if(!ready&&loaded.size==5){ready=true;gate('');if(asDev&&location.hash!='#admin')location.hash='#admin';else route();return}clearTimeout(rt);rt=setTimeout(()=>{if(!ready)return;
+ if(location.hash=='#admin'){const a=document.activeElement;if($('dlg').hidden&&!($('main')&&$('main').contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))admin()}else if(location.hash!='#dev')kiosk()},300)}
 const net=()=>{$('net').textContent=navigator.onLine?'':'Sin conexión: los registros se guardan y se envían al volver'};
 addEventListener('online',net);addEventListener('offline',net);net();
 
@@ -311,7 +347,10 @@ let tab='';
 function admin(){const v=$('va');if(!user)return;
  const ms=user.mods.filter(k=>R[k]);if(!ms.length){v.innerHTML='<div class="login"><h2>Sin módulos de administración</h2><p>Este usuario solo puede usar el checador.</p><button id="lo">Cerrar sesión</button></div>';$('lo').onclick=()=>fa.signOut();return}
  if(!ms.includes(tab))tab=ms[0];
- v.innerHTML=`<div class="lay"><div id="side">${ms.map(m=>`<button data-t="${m}" class="${m==tab?'on':''}">${MODS[m]}</button>`).join('')}<button data-t="_out" class="sec" style="margin-top:8px">Cerrar sesión</button><span class="note" style="padding:4px 8px">${esc(user.email)}</span></div><div id="main"></div></div>`;
+ const dd=EMP.venceMs?dias(EMP):null,wr=dd!=null&&(dd<=5||EMP.estado=='prueba');
+ const bn=(asDev?`<div class="memb sp"><span>Soporte: estás dentro de <b>${esc(S.empresa.nombre)}</b> como desarrollador</span><button id="bk">Volver al panel</button></div>`:'')+(EMP.venceMs?`<div class="memb ${wr?'w':''}"><span>Plan <b>${esc(EMP.planNombre||EMP.plan||'')}</b> · vence el ${fMs(EMP.venceMs)} (${dd} ${dd==1?'día':'días'})${EMP.maxEmp&&EMP.maxEmp<9999?' · hasta '+EMP.maxEmp+' empleados':''}</span>${wr?'<span>Renová a tiempo para no perder el acceso</span>':''}</div>`:'');
+ v.innerHTML=bn+`<div class="lay"><div id="side">${ms.map(m=>`<button data-t="${m}" class="${m==tab?'on':''}">${MODS[m]}</button>`).join('')}<button data-t="_out" class="sec" style="margin-top:8px">Cerrar sesión</button><span class="note" style="padding:4px 8px">${esc(user.email)}</span></div><div id="main"></div></div>`;
+ if(asDev)$('bk').onclick=()=>{location.hash='#dev'};
  $('side').onclick=e=>{const t=e.target.dataset.t;if(!t)return;if(t=='_out')return ask('¿Cerrar la sesión en este dispositivo?',()=>fa.signOut());tab=t;admin()};
  (R[tab]||R.panel)($('main'))}
 
@@ -330,6 +369,7 @@ function editEmp(e){const nw=!e;e=e||{id:uid(),activo:true,foto:'',num:String(Ma
  modal(`<h2>${nw?'Nuevo empleado':'Editar empleado'}</h2>`+fields(F,e),()=>{const o=read(F,{...e,foto:ph});
   if(!o.num||!o.nom)return toast('Número y nombre son obligatorios'),false;
   if(S.emps.some(x=>x.num==o.num&&x.id!=o.id))return toast('Ese número ya existe'),false;
+  if(o.activo&&(nw||!e.activo)&&EMP.maxEmp&&S.emps.filter(x=>x.activo&&x.id!=o.id).length>=EMP.maxEmp)return toast('Tu plan permite hasta '+EMP.maxEmp+' empleados activos'),false;
   if(nw)S.emps.push(o);else Object.assign(e,o);save();admin()});
  $('f_foto').onchange=ev=>ev.target.files[0]&&foto(ev.target.files[0],u=>{ph=u;toast('Foto lista')})}
 function ficha(e){const h=hor(e),ed=e.nac?Math.floor((Date.now()-pY(e.nac))/31557600000):'';
@@ -427,7 +467,7 @@ R.usuarios=m=>{const ed=u=>{const nw=!u;u=u||{id:uid(),email:'',nombre:'',mods:[
   modal(`<h2>${nw?'Nuevo usuario':'Editar usuario'}</h2><div class="fg"><div><label for="uu">Correo</label><input id="uu" type="email" value="${esc(u.email)}" ${nw?'':'disabled'}></div>${nw?'<div><label for="uc">Contraseña inicial (6+ caracteres)</label><input id="uc" type="password"></div>':''}<div class="w"><label for="un">Nombre</label><input id="un" value="${esc(u.nombre)}"></div></div><h3 style="margin-top:14px">Permisos</h3><div class="fg">${Object.entries(MODS).map(([k,v])=>`<label class="ck"><input type="checkbox" data-m="${k}" ${u.mods.includes(k)?'checked':''}> ${v}</label>`).join('')}</div><p class="note">Para una PC o tablet que solo marca asistencia, deja marcado únicamente «Usar el checador».</p>`,()=>{
    const o={...u,email:(nw?$('uu').value:u.email).trim().toLowerCase(),nombre:$('un').value.trim(),mods:[...document.querySelectorAll('[data-m]:checked')].map(x=>x.dataset.m)};
    if(!o.email.includes('@'))return toast('Escribe un correo válido'),false;if(S.users.some(x=>x.email==o.email&&x.id!=o.id))return toast('Ese correo ya está registrado'),false;if(!o.mods.length)return toast('Marca al menos un permiso'),false;
-   const fin=()=>{if(nw)S.users.push(o);else Object.assign(u,o);if(!S.users.some(x=>x.mods.includes('usuarios')))return toast('Debe quedar un usuario con acceso a Usuarios');save();close();admin();toast('Usuario guardado')};
+   const fin=()=>{if(nw)db.doc('usuarios/'+o.email).set({eid:EID}).catch(()=>toast('Atención: ese correo ya pertenece a otra empresa'));if(nw)S.users.push(o);else Object.assign(u,o);if(!S.users.some(x=>x.mods.includes('usuarios')))return toast('Debe quedar un usuario con acceso a Usuarios');save();close();admin();toast('Usuario guardado')};
    if(!nw){fin();return false}
    const pw=$('uc').value;if(pw.length<6)return toast('La contraseña debe tener 6 o más caracteres'),false;
    const sec=firebase.apps.find(a=>a.name=='sec')||firebase.initializeApp(CFG,'sec');
@@ -436,7 +476,7 @@ R.usuarios=m=>{const ed=u=>{const nw=!u;u=u||{id:uid(),email:'',nombre:'',mods:[
  m.innerHTML=`<h1>Usuarios</h1><p class="note">Cada usuario entra con su correo y contraseña. Quitar un usuario de esta lista le corta el acceso.</p><div class="bar"><button id="un">Nuevo usuario</button></div><table class="stack"><thead><tr><th>Correo</th><th>Nombre</th><th>Permisos</th><th></th></tr></thead><tbody>${S.users.map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.nombre)}</td><td>${u.mods.map(k=>MODS[k]).join(', ')}</td><td><button class="sec" data-e="${u.id}">Editar</button> <button class="sec" data-r="${u.id}">Cambiar contraseña</button> ${u.id!=user.id?`<button class="del" data-d="${u.id}">Quitar</button>`:''}</td></tr>`).join('')}</tbody></table>`;
  $('un').onclick=()=>ed();m.querySelector('tbody').onclick=ev=>{const b=ev.target.dataset;if(b.e)ed(S.users.find(x=>x.id==b.e));
   if(b.r){const u=S.users.find(x=>x.id==b.r);fa.sendPasswordResetEmail(u.email).then(()=>toast('Se envió a '+u.email+' un correo para cambiar la contraseña'),e=>toast(errTxt(e)))}
-  if(b.d)ask('¿Quitar el acceso a este usuario?',()=>{S.users=S.users.filter(x=>x.id!=b.d);save();admin()})}};
+  if(b.d)ask('¿Quitar el acceso a este usuario?',()=>{const u=S.users.find(x=>x.id==b.d);S.users=S.users.filter(x=>x.id!=b.d);save();db.doc('usuarios/'+u.email).delete().catch(()=>{});admin()})}};
 
 R.respaldo=m=>{m.innerHTML=`<h1>Respaldo y restauración</h1><p>Los datos están en la nube (Firebase) y se sincronizan en todos los dispositivos. Igual conviene copiar un respaldo de vez en cuando y guardarlo en un archivo .json.</p><p class="note">Se cargan los eventos de los últimos ${esc(S.cfg.dias||180)} días (configurable en Empresa).</p>
  <div class="bar"><button id="bc">Copiar respaldo</button><div><label for="bf">Restaurar desde archivo .json</label><input type="file" id="bf" accept=".json,application/json"></div></div>
@@ -449,8 +489,105 @@ R.respaldo=m=>{m.innerHTML=`<h1>Respaldo y restauración</h1><p>Los datos están
  $('bz').onclick=()=>ask('¿Borrar todo y cargar datos de muestra?',()=>{Object.assign(S,seed(),keep());save();admin()});
  $('bb').onclick=()=>ask('¿Borrar empleados, eventos, permisos y mensajes? Se conservan horarios, empresa y usuarios.',()=>{S.emps=[];S.ev=[];S.perm=[];S.msg=[];save();admin()})};
 
+/* ---------- PANEL DE DESARROLLADOR ---------- */
+const PLANES0=[{id:'basico',nombre:'Básico mensual',precio:100000,meses:1,maxEmp:10},{id:'pro',nombre:'Profesional mensual',precio:180000,meses:1,maxEmp:30},{id:'emp',nombre:'Empresa mensual',precio:300000,meses:1,maxEmp:9999},{id:'pro12',nombre:'Profesional anual',precio:1800000,meses:12,maxEmp:30}];
+function devListen(){
+ unsubDev.push(db.doc('dev/main').onSnapshot(s=>{if(!s.exists){db.doc('dev/main').set({nombre:'KEVANIX',whats:'',trialDias:7,planes:PLANES0});return}DEV.cfg=s.data();devRefresh()}));
+ unsubDev.push(db.collection('empresas').onSnapshot(s=>{DEV.emps=s.docs.map(d=>({id:d.id,...d.data()}));devRefresh()},e=>toast('Empresas: '+e.code)));
+ unsubDev.push(db.collection('pagos').onSnapshot(s=>{DEV.pagos=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.fechaMs-a.fechaMs);devRefresh()},e=>toast('Pagos: '+e.code)))}
+let drt;function devRefresh(){clearTimeout(drt);drt=setTimeout(()=>{const a=document.activeElement;if(location.hash=='#dev'&&$('dlg').hidden&&!($('dmain')&&$('dmain').contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))dev()},250)}
+const estE=E=>E.estado=='suspendida'?['Suspendida','bad']:E.venceMs<=Date.now()?['Vencida','bad']:E.estado=='prueba'?['Prueba','warn']:dias(E)<=7?['Por vencer','warn']:['Activa','ok'];
+const nomEm=E=>E.empresa?.nombre||'Sin nombre';
+const waLink=(tel,msg)=>{const n=String(tel||'').replace(/\D/g,'').replace(/^0/,'595');return n?`https://wa.me/${n}?text=${encodeURIComponent(msg)}`:''};
+const addMeses=(ms,n)=>{const d=new Date(ms);d.setMonth(d.getMonth()+n);return d.getTime()};
+const planBy=id=>(DEV.cfg.planes||[]).find(p=>p.id==id);
+let dtab='resumen';
+const DT={resumen:'Resumen',empresas:'Empresas',pagos:'Pagos',planes:'Planes',ajustes:'Ajustes'};
+function dev(){const v=$('vd');if(!isDev)return;
+ v.innerHTML=`<div class="lay"><div id="dside">${Object.entries(DT).map(([k,t])=>`<button data-t="${k}" class="${k==dtab?'on':''}">${t}</button>`).join('')}<button data-t="_out" class="sec" style="margin-top:8px">Cerrar sesión</button><span class="note" style="padding:4px 8px">${esc(fbUser.email)}</span></div><div id="dmain"></div></div>`;
+ $('dside').onclick=e=>{const t=e.target.dataset.t;if(!t)return;if(t=='_out')return fa.signOut();dtab=t;dev()};
+ D[dtab]($('dmain'))}
+const D={};
+D.resumen=m=>{const E=DEV.emps,now=new Date(),mes=now.getFullYear()+'-'+pad(now.getMonth()+1);
+ const act=E.filter(e=>e.estado=='activa'&&vig(e)),pru=E.filter(e=>e.estado=='prueba'&&vig(e)),ven=E.filter(e=>!vig(e)),por=E.filter(e=>vig(e)&&dias(e)<=7).sort((a,b)=>a.venceMs-b.venceMs);
+ const ing=DEV.pagos.filter(p=>ymd(new Date(p.fechaMs)).slice(0,7)==mes).reduce((a,p)=>a+(+p.monto||0),0);
+ const mrr=act.reduce((a,e)=>{const p=planBy(e.plan);return a+(p?p.precio/p.meses:(+e.precio||0))},0);
+ m.innerHTML=`<h1>${esc(DEV.cfg.nombre||'Panel de desarrollador')}</h1><div class="kp"><div class="hi"><b>${act.length}</b><span>Empresas activas</span></div><div><b>${pru.length}</b><span>En prueba</span></div><div class="al"><b>${ven.length}</b><span>Vencidas o suspendidas</span></div><div><b>${gs(ing)}</b><span>Cobrado este mes</span></div><div><b>${gs(Math.round(mrr))}</b><span>Ingreso mensual estimado</span></div></div>
+ <h2>Por vencer en 7 días</h2>${por.length?`<table class="stack"><thead><tr><th>Empresa</th><th>Plan</th><th>Vence</th><th>Contacto</th><th></th></tr></thead><tbody>${por.map(e=>`<tr><td>${esc(nomEm(e))}</td><td>${esc(planBy(e.plan)?.nombre||e.plan)}</td><td>${fMs(e.venceMs)} (${dias(e)} d)</td><td>${esc(e.contacto)} ${esc(e.tel)}</td><td>${e.tel?`<a href="${waLink(e.tel,'Hola '+(e.contacto||'')+', tu membresía del reloj checador de '+nomEm(e)+' vence el '+fMs(e.venceMs)+'. ¿Te ayudo a renovarla?')}" target="_blank" rel="noopener">Avisar por WhatsApp</a>`:''} <button class="sec" data-c="${e.id}">Cobrar</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">Ninguna empresa vence esta semana.</p>'}
+ <h2 style="margin-top:20px">Últimas empresas registradas</h2><table class="stack"><thead><tr><th>Empresa</th><th>Alta</th><th>Estado</th></tr></thead><tbody>${[...E].sort((a,b)=>(b.creadaMs||0)-(a.creadaMs||0)).slice(0,6).map(e=>{const s=estE(e);return `<tr><td>${esc(nomEm(e))}</td><td>${fMs(e.creadaMs)}</td><td><span class="tag ${s[1]}">${s[0]}</span></td></tr>`}).join('')||'<tr><td colspan="3">Aún no hay empresas</td></tr>'}</tbody></table>`;
+ m.onclick=ev=>{const c=ev.target.dataset.c;if(c)cobrar(DEV.emps.find(x=>x.id==c))}};
+
+D.empresas=m=>{let q=D.empresas.q||'';
+ const draw=()=>{const l=DEV.emps.filter(e=>(nomEm(e)+' '+(e.contacto||'')+' '+(e.emails||[]).join(' ')+' '+(e.tel||'')).toLowerCase().includes(q.toLowerCase())).sort((a,b)=>(a.venceMs||0)-(b.venceMs||0));
+  $('dl').innerHTML=l.map(e=>{const s=estE(e);return `<tr><td><b>${esc(nomEm(e))}</b><br><span class="note">${esc((e.admins||[])[0]||'')}</span></td><td>${esc(e.contacto)}<br><span class="note">${esc(e.tel)}</span></td><td>${esc(planBy(e.plan)?.nombre||e.plan)}</td><td><span class="tag ${s[1]}">${s[0]}</span></td><td>${fMs(e.venceMs)}<br><span class="note">${vig(e)?dias(e)+' días':''}</span></td><td><button data-c="${e.id}">Cobrar</button> <button class="sec" data-e="${e.id}">Editar</button> <button class="sec" data-o="${e.id}">Abrir</button> <button class="sec" data-s="${e.id}">${e.estado=='suspendida'?'Reactivar':'Suspender'}</button>${e.tel?` <a href="${waLink(e.tel,'Hola '+(e.contacto||'')+', te escribo por el reloj checador de '+nomEm(e)+'.')}" target="_blank" rel="noopener">WhatsApp</a>`:''}</td></tr>`}).join('')||'<tr><td colspan="6">Sin empresas</td></tr>'};
+ m.innerHTML=`<h1>Empresas clientes</h1><div class="bar"><div><label for="dq">Buscar</label><input id="dq" value="${esc(q)}" placeholder="Empresa, contacto, correo o teléfono"></div><button id="dn">Nueva empresa</button></div><div class="scroll"><table class="stack"><thead><tr><th>Empresa</th><th>Contacto</th><th>Plan</th><th>Estado</th><th>Vence</th><th></th></tr></thead><tbody id="dl"></tbody></table></div><p class="note">«Abrir» entra a la empresa como administrador para dar soporte.</p>`;
+ draw();$('dq').oninput=e=>{q=D.empresas.q=e.target.value;draw()};$('dn').onclick=nuevaEmpresa;
+ $('dl').onclick=ev=>{const b=ev.target.dataset,E=x=>DEV.emps.find(e=>e.id==x);
+  if(b.c)cobrar(E(b.c));if(b.e)editEmpresa(E(b.e));
+  if(b.o){location.hash='#admin';openEmpresa(b.o,true)}
+  if(b.s){const e=E(b.s),sus=e.estado!='suspendida';ask(sus?'¿Suspender a '+nomEm(e)+'? Sus usuarios no podrán entrar.':'¿Reactivar a '+nomEm(e)+'?',()=>db.doc('empresas/'+e.id).update({estado:sus?'suspendida':(e.plan=='Prueba'?'prueba':'activa')}).then(()=>toast('Listo'),er=>toast(er.code)))}}};
+
+function planOpts(){return (DEV.cfg.planes||[]).map(p=>[p.id,p.nombre+' · '+gs(p.precio)+' / '+p.meses+(p.meses>1?' meses':' mes')])}
+function nuevaEmpresa(){const F=[{k:'nombre',l:'Nombre de la empresa'},{k:'contacto',l:'Persona de contacto'},{k:'tel',l:'WhatsApp / teléfono'},{k:'email',l:'Correo del administrador',t:'email'},{k:'pw',l:'Contraseña inicial (6+)'},{k:'plan',l:'Plan',t:'select',o:[['Prueba','Prueba gratis'],...planOpts()]},{k:'periodos',l:'Períodos pagados',t:'number'},{k:'monto',l:'Monto cobrado ahora (Gs.)',t:'number'},{k:'demo',l:'Cargar datos de ejemplo',t:'check'}];
+ modal('<h2>Nueva empresa</h2>'+fields(F,{plan:(DEV.cfg.planes||[])[0]?.id||'Prueba',periodos:1,monto:(DEV.cfg.planes||[])[0]?.precio||0,demo:false}),()=>{const o=read(F,{});const em=(o.email||'').toLowerCase();
+  if(!o.nombre||!em.includes('@')||o.pw.length<6)return toast('Completa nombre, correo y contraseña de 6+'),false;
+  const p=planBy(o.plan),now=Date.now(),eid=uid();
+  const venceMs=p?addMeses(now,p.meses*Math.max(1,o.periodos||1)):now+(DEV.cfg.trialDias||7)*DIA;
+  const s=o.demo?seed():Object.assign(seed(),{emps:[],ev:[],perm:[],msg:[]});s.empresa.nombre=o.nombre;s.users=[{id:uid(),email:em,nombre:o.contacto||'Administrador',mods:Object.keys(MODS)}];
+  const c={};CK.forEach(k=>c[k]=s[k]);c.emails=[em];c.admins=[em];
+  Object.assign(c,{planNombre:p?p.nombre:'Prueba gratis',plan:p?p.id:'Prueba',estado:p?'activa':'prueba',venceMs,precio:p?p.precio:0,maxEmp:p?p.maxEmp:15,contacto:o.contacto,tel:o.tel,creadaMs:now,notasDev:''});
+  const sec=firebase.apps.find(a=>a.name=='sec')||firebase.initializeApp(CFG,'sec');
+  sec.auth().createUserWithEmailAndPassword(em,o.pw).then(()=>sec.auth().signOut(),e=>{if(e.code!='auth/email-already-in-use')throw e;toast('Ese correo ya tenía cuenta: usará su contraseña actual')})
+   .then(()=>db.doc('usuarios/'+em).get()).then(u=>{if(u.exists)throw{message:'Ese correo ya pertenece a otra empresa'}})
+   .then(()=>db.doc('empresas/'+eid).set(clean(c))).then(()=>db.doc('usuarios/'+em).set({eid}))
+   .then(()=>{const b=db.batch();let n=0;for(const k in COLS)for(const x of s[k]){if(n++<450)b.set(db.collection('empresas').doc(eid).collection(COLS[k]).doc(x.id),clean(x))}return b.commit()})
+   .then(()=>p&&o.monto>0?db.collection('pagos').add({eid,empresa:o.nombre,plan:p.id,meses:p.meses*Math.max(1,o.periodos||1),monto:o.monto,metodo:'Alta',nota:'Pago inicial',fechaMs:now,por:fbUser.email}):0)
+   .then(()=>{close();toast('Empresa creada. Acceso: '+em)},e=>toast(e.message||errTxt(e)));
+  return false})}
+
+function editEmpresa(e){const F=[{k:'nombre',l:'Nombre de la empresa'},{k:'contacto',l:'Contacto'},{k:'tel',l:'WhatsApp / teléfono'},{k:'plan',l:'Plan',t:'select',o:[['Prueba','Prueba gratis'],...planOpts()]},{k:'estado',l:'Estado',t:'select',o:[['activa','Activa'],['prueba','Prueba'],['suspendida','Suspendida']]},{k:'vence',l:'Vence',t:'date'},{k:'maxEmp',l:'Máx. empleados activos',t:'number'},{k:'notasDev',l:'Notas internas',t:'area',w:1}];
+ modal(`<h2>${esc(nomEm(e))}</h2><p class="note">Administradores: ${esc((e.admins||[]).join(', '))} · alta ${fMs(e.creadaMs)}</p>`+fields(F,{...e,nombre:nomEm(e),vence:ymd(new Date(e.venceMs||Date.now()))})+`<div class="act" style="justify-content:flex-start"><button class="del" id="dx">Eliminar empresa</button></div>`,()=>{const o=read(F,{});
+  const v=pY(o.vence);v.setHours(23,59,59);
+  db.doc('empresas/'+e.id).update({'empresa.nombre':o.nombre,contacto:o.contacto,tel:o.tel,plan:o.plan,planNombre:planBy(o.plan)?.nombre||'Prueba gratis',estado:o.estado,venceMs:v.getTime(),maxEmp:o.maxEmp||0,notasDev:o.notasDev}).then(()=>toast('Guardado'),er=>toast(er.code))});
+ $('dx').onclick=()=>ask('¿Eliminar '+nomEm(e)+' y quitar el acceso a sus usuarios? No se puede deshacer.',async()=>{try{const b=db.batch();(e.emails||[]).forEach(x=>b.delete(db.doc('usuarios/'+x)));b.delete(db.doc('empresas/'+e.id));await b.commit();toast('Empresa eliminada')}catch(er){toast(er.code||er.message)}})}
+
+function cobrar(e){const p0=planBy(e.plan)||(DEV.cfg.planes||[])[0];
+ const F=[{k:'plan',l:'Plan',t:'select',o:planOpts()},{k:'periodos',l:'Períodos',t:'number'},{k:'monto',l:'Monto cobrado (Gs.)',t:'number'},{k:'metodo',l:'Forma de pago',t:'select',o:[['Efectivo','Efectivo'],['Transferencia','Transferencia'],['Giro','Giro'],['Otro','Otro']]},{k:'nota',l:'Nota',w:1}];
+ const base0=Math.max(Date.now(),e.venceMs||0);
+ modal(`<h2>Cobrar a ${esc(nomEm(e))}</h2><p>Vence actualmente: <b>${fMs(e.venceMs)}</b>. La renovación se suma desde ${fMs(base0)}.</p>`+fields(F,{plan:p0?.id,periodos:1,monto:p0?.precio||0,metodo:'Transferencia'})+'<p id="nv" class="note"></p>',()=>{const o=read(F,{}),p=planBy(o.plan);if(!p)return toast('Elige un plan'),false;
+  const n=Math.max(1,o.periodos||1),meses=p.meses*n,venceMs=addMeses(base0,meses),b=db.batch();
+  b.update(db.doc('empresas/'+e.id),{planNombre:p.nombre,plan:p.id,estado:'activa',venceMs,precio:p.precio,maxEmp:p.maxEmp});
+  b.set(db.collection('pagos').doc(),{eid:e.id,empresa:nomEm(e),plan:p.id,meses,monto:o.monto||0,metodo:o.metodo,nota:o.nota,fechaMs:Date.now(),por:fbUser.email});
+  b.commit().then(()=>toast('Cobro registrado. Nuevo vencimiento: '+fMs(venceMs)),er=>toast(er.code))});
+ const upd=()=>{const p=planBy($('f_plan').value),n=Math.max(1,+$('f_periodos').value||1);if(p){$('nv').textContent='Nuevo vencimiento: '+fMs(addMeses(base0,p.meses*n))}};
+ $('f_plan').onchange=()=>{const p=planBy($('f_plan').value);if(p)$('f_monto').value=p.precio*Math.max(1,+$('f_periodos').value||1);upd()};
+ $('f_periodos').oninput=()=>{const p=planBy($('f_plan').value);if(p)$('f_monto').value=p.precio*Math.max(1,+$('f_periodos').value||1);upd()};upd()}
+
+D.pagos=m=>{const f=D.pagos.f||(D.pagos.f={mes:ymd(new Date()).slice(0,7)});
+ const l=DEV.pagos.filter(p=>!f.mes||ymd(new Date(p.fechaMs)).slice(0,7)==f.mes),tot=l.reduce((a,p)=>a+(+p.monto||0),0);
+ const H=['Fecha','Empresa','Plan','Meses','Monto','Forma','Nota'],rows=l.map(p=>[fMs(p.fechaMs),p.empresa,planBy(p.plan)?.nombre||p.plan,p.meses,p.monto,p.metodo,p.nota||'']);
+ m.innerHTML=`<h1>Pagos recibidos</h1><div class="bar"><div><label for="pm">Mes</label><input type="month" id="pm" value="${esc(f.mes)}"></div><button class="sec" id="px">Copiar para Excel</button></div><div class="kp"><div class="hi"><b>${gs(tot)}</b><span>Total ${f.mes?'del mes':''}</span></div><div><b>${l.length}</b><span>Cobros</span></div></div>
+ <div class="scroll"><table class="stack"><thead><tr>${H.map(h=>`<th>${h}</th>`).join('')}<th></th></tr></thead><tbody>${l.map((p,i)=>`<tr>${rows[i].map((c,j)=>`<td>${j==4?gs(c):esc(c)}</td>`).join('')}<td><button class="del" data-d="${p.id}">Anular</button></td></tr>`).join('')||'<tr><td colspan="8">Sin pagos</td></tr>'}</tbody></table></div><p class="note">Anular un pago lo quita del registro, pero no cambia el vencimiento de la empresa: ajústalo en Empresas → Editar.</p>`;
+ $('pm').onchange=e=>{f.mes=e.target.value;dev()};$('px').onclick=()=>copiar([H,...rows].map(r=>r.join('\t')).join('\n'),'Copiado: pégalo en Excel');
+ m.querySelector('tbody').onclick=ev=>{const d=ev.target.dataset.d;if(d)ask('¿Anular este pago?',()=>db.doc('pagos/'+d).delete().then(()=>toast('Pago anulado'),er=>toast(er.code)))}};
+
+D.planes=m=>{const P=DEV.cfg.planes||[];const F=[{k:'nombre',l:'Nombre'},{k:'precio',l:'Precio (Gs.)',t:'number'},{k:'meses',l:'Duración (meses)',t:'number'},{k:'maxEmp',l:'Máx. empleados activos',t:'number'}];
+ const ed=p=>{const nw=!p;p=p||{id:uid(),nombre:'',precio:0,meses:1,maxEmp:10};modal(`<h2>${nw?'Nuevo plan':'Editar plan'}</h2>`+fields(F,p),()=>{const o=read(F,{...p});if(!o.nombre||o.meses<1)return toast('Nombre y duración son obligatorios'),false;
+  const L=nw?[...P,o]:P.map(x=>x.id==o.id?o:x);db.doc('dev/main').update({planes:clean(L)}).then(()=>toast('Plan guardado'),er=>toast(er.code))})};
+ m.innerHTML=`<h1>Planes de membresía</h1><div class="bar"><button id="pn">Nuevo plan</button></div><table class="stack"><thead><tr><th>Plan</th><th>Precio</th><th>Duración</th><th>Precio por mes</th><th>Empleados</th><th>Empresas</th><th></th></tr></thead><tbody>${P.map(p=>`<tr><td>${esc(p.nombre)}</td><td>${gs(p.precio)}</td><td>${p.meses} ${p.meses>1?'meses':'mes'}</td><td>${gs(Math.round(p.precio/p.meses))}</td><td>${p.maxEmp>=9999?'Ilimitados':p.maxEmp}</td><td>${DEV.emps.filter(e=>e.plan==p.id&&vig(e)).length}</td><td><button class="sec" data-e="${p.id}">Editar</button> <button class="del" data-d="${p.id}">Quitar</button></td></tr>`).join('')}</tbody></table><p class="note">Para empleados ilimitados usa 9999.</p>`;
+ $('pn').onclick=()=>ed();m.querySelector('tbody').onclick=ev=>{const b=ev.target.dataset;if(b.e)ed(P.find(x=>x.id==b.e));if(b.d)ask('¿Quitar este plan? Las empresas que lo tienen lo conservan.',()=>db.doc('dev/main').update({planes:P.filter(x=>x.id!=b.d)}))}};
+
+D.ajustes=m=>{const c=DEV.cfg;m.innerHTML=`<h1>Ajustes del negocio</h1><div class="fg"><div><label for="an">Nombre comercial</label><input id="an" value="${esc(c.nombre)}"></div><div><label for="aw">WhatsApp para renovaciones</label><input id="aw" value="${esc(c.whats)}" placeholder="0981 000000"></div><div><label for="at">Días de prueba gratis</label><input id="at" type="number" value="${esc(c.trialDias||7)}"></div></div><p class="note">El WhatsApp aparece en la pantalla de membresía vencida, con un botón para que el cliente te escriba.</p><div class="act"><button id="as">Guardar</button></div>
+ <h2 style="margin-top:20px">Enlaces para tus clientes</h2><p>Sistema: <a href="${esc(location.origin+location.pathname)}" target="_blank" rel="noopener">${esc(location.origin+location.pathname)}</a></p><p class="note">Cualquiera puede crear una prueba gratis desde la pantalla de ingreso con «Probar gratis». Cuando vence, la empresa queda bloqueada hasta que registres un cobro.</p>`;
+ $('as').onclick=()=>db.doc('dev/main').update({nombre:$('an').value.trim(),whats:$('aw').value.trim(),trialDias:Math.max(1,+$('at').value||7)}).then(()=>toast('Guardado'),er=>toast(er.code))};
+
 /* ---------- RUTA ---------- */
-function route(){if(!ready)return;const a=location.hash=='#admin';$('vk').hidden=a;$('va').hidden=!a;$('nk').className=a?'':'on';$('na').className=a?'on':'';if(a)admin();else{kiosk();$('kn').focus()}}
+function nav(){$('nd').hidden=!isDev;$('nk').hidden=$('na').hidden=isDev&&!EID}
+function route(){const h=location.hash;nav();
+ if(isDev&&(h=='#dev'||!EID)){if(h!='#dev'){location.hash='#dev';return}$('vk').hidden=$('va').hidden=true;$('vd').hidden=false;$('nd').className='on';$('nk').className=$('na').className='';dev();return}
+ if(!isDev&&h=='#dev'){location.hash='#checador';return}
+ $('vd').hidden=true;$('nd').className='';
+ if(!ready)return;const a=h=='#admin';$('vk').hidden=a;$('va').hidden=!a;$('nk').className=a?'':'on';$('na').className=a?'on':'';if(a)admin();else{kiosk();$('kn').focus()}}
 addEventListener('hashchange',route);start();
 }
 </script>

@@ -2,24 +2,57 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function cfg()      { return /databases/$(database)/documents/config/main; }
+    function signed()   { return request.auth != null; }
     function correo()   { return request.auth.token.email.lower(); }
-    function miembro()  { return request.auth != null && exists(cfg()) && correo() in get(cfg()).data.emails; }
-    function miembroW() { return request.auth != null && existsAfter(cfg()) && correo() in getAfter(cfg()).data.emails; }
-    function admin()    { return request.auth != null && correo() in get(cfg()).data.admins; }
+    // Correos del desarrollador (deben coincidir con DEV_EMAILS en firebase-config.js)
+    function dev()      { return signed() && correo() in ['genesysfastsistems@gmail.com', 'fredyvaliente74@gmail.com']; }
+    function emp(e)     { return /databases/$(database)/documents/empresas/$(e); }
+    function E(e)       { return get(emp(e)).data; }
+    function vigente(d) { return d.estado in ['activa', 'prueba'] && d.venceMs > request.time.toMillis(); }
+    function miembro(e) { return signed() && correo() in E(e).emails; }
+    function adminDe(e) { return signed() && exists(emp(e)) && correo() in E(e).admins; }
 
-    // Configuración general: empresa, horarios, feriados, usuarios
-    match /config/main {
-      allow read:   if request.auth != null;
-      allow create: if request.auth != null && !exists(cfg())
-                    && correo() in request.resource.data.admins;
-      allow update: if admin() && correo() in request.resource.data.admins;
-      allow delete: if false;
+    // Ajustes del desarrollador y planes (los clientes solo leen el WhatsApp de contacto)
+    match /dev/{doc} {
+      allow read: if signed();
+      allow write: if dev();
     }
 
-    match /empleados/{id} { allow read: if miembro(); allow write: if miembroW(); }
-    match /eventos/{id}   { allow read: if miembro(); allow write: if miembroW(); }
-    match /permisos/{id}  { allow read: if miembro(); allow write: if miembroW(); }
-    match /mensajes/{id}  { allow read: if miembro(); allow write: if miembroW(); }
+    // Pagos de membresías: solo el desarrollador
+    match /pagos/{id} {
+      allow read, write: if dev();
+    }
+
+    // Índice correo -> empresa
+    match /usuarios/{email} {
+      allow read:   if signed() && (email == correo() || dev() || adminDe(resource.data.eid));
+      allow create: if dev() || adminDe(request.resource.data.eid);
+      allow update: if dev() || (adminDe(resource.data.eid) && adminDe(request.resource.data.eid));
+      allow delete: if dev() || adminDe(resource.data.eid);
+    }
+
+    match /empresas/{e} {
+      allow read: if dev() || miembro(e);
+
+      // Prueba gratis creada por el propio cliente
+      allow create: if dev() || (signed()
+        && request.resource.data.estado == 'prueba'
+        && request.resource.data.admins == [correo()]
+        && request.resource.data.venceMs <= request.time.toMillis() + 31 * 86400000
+        && !exists(/databases/$(database)/documents/usuarios/$(correo())));
+
+      // El cliente edita su configuración, nunca su membresía
+      allow update: if dev() || (adminDe(e) && vigente(resource.data)
+        && correo() in request.resource.data.admins
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['plan', 'planNombre', 'estado', 'venceMs', 'precio', 'maxEmp', 'contacto', 'tel', 'creadaMs', 'notasDev']));
+
+      allow delete: if dev();
+
+      // Empleados, eventos, permisos y mensajes: solo con membresía vigente
+      match /{col}/{id} {
+        allow read, write: if dev() || (miembro(e) && vigente(E(e)));
+      }
+    }
   }
 }
